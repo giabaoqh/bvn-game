@@ -1,0 +1,14 @@
+/target/
+/original/
+/imported/
+/exported/
+/dist/
+/generated/
+/.venv/
+*.swf
+*.fla
+*.abc
+*.as
+/assets/original/
+/assets/unlicensed/
+__pycache__/

@@ -1,0 +1,97 @@
+# Kiến trúc hệ thống — BVN Native Online
+
+## 1. Hiện trạng (Phase 4E — Game UI, Selection Screens, Local Multiplayer & Training)
+
+Workspace sử dụng **Bevy `0.20.1`** (`features = ["2d", "ui", "audio", "mp3"]`, hỗ trợ native Wayland trên Niri và X11 fallback), `serde` và `serde_json`:
+
+- [src/app_state.rs](file:///home/giabaoqh/Projects/bvn-native/src/app_state.rs): Máy trạng thái ứng dụng Bevy (`Boot`, `AssetValidation`, `MainMenu`, `CharacterSelection`, `AssistSelection`, `StageSelection`, `MatchLoading`, `InMatch`, `Paused`, `RoundResult`, `MatchResult`, `Settings`), catalog discovery nhẹ VRAM (`discover_metadata_only`), bộ nạp từng bước thực tế `MatchLoadingState`, và `MatchSeriesState` (Best-of-3 đối chiếu `GameCtrl.as:736`).
+- [src/config/mod.rs](file:///home/giabaoqh/Projects/bvn-native/src/config/mod.rs): `MatchConfig` (serialize + validate + fingerprint), `RoundRulesConfig`, `SettingsConfig` (Graphics/Audio/P1+P2 Rebinding chống trùng phím, lưu theo chuẩn XDG `$XDG_CONFIG_HOME/bvn-native/settings.json`), và `TrainingConfig` tách biệt khỏi Local Multiplayer.
+- [src/ui/mod.rs](file:///home/giabaoqh/Projects/bvn-native/src/ui/mod.rs) & [src/ui/menus.rs](file:///home/giabaoqh/Projects/bvn-native/src/ui/menus.rs): Giao diện sử dụng ảnh/âm thanh gốc từ `imported/modules/` & `main.swf` ([tools/extract_ui_assets.py](file:///home/giabaoqh/Projects/bvn-native/tools/extract_ui_assets.py)), Battle HUD đọc trực tiếp `MatchSimState`, menu chính, chọn nhân vật/trợ thủ/sàn đấu 2P+Random, Pause/Training, Round/Match Result, Settings.
+- [src/assets.rs](file:///home/giabaoqh/Projects/bvn-native/src/assets.rs): Deserialization typed JSON (`character.json` kèm `TransformationDef`, `defense_type`, `gameplay_fingerprint_sha256`, `MovementStats`, `animations.json`, `atlas.json`, `collision.json`, `conversion_report.json`, `projectiles.json` kèm `AttackerDef` & `timeout_label_frame`, `nested_animations.json` kèm `replaces_parent`, `sound_cues.json`) và kiểm tra bounds toàn bộ atlas/frame/PNG.
+- [src/character/mod.rs](file:///home/giabaoqh/Projects/bvn-native/src/character/mod.rs): `CharacterRegistry` tự động khám phá `generated/characters/` theo thứ tự từ điển (`50` biến thể Phase 6A-5.1, hoàn tất `35/35` Tier-3 + `8/25` Tier-4), kiểm định chu trình biến hình, hỗ trợ `discover_metadata_only`, `ensure_loaded`, `ensure_loaded_closure`, và `catalog_fingerprint()`.
+- [src/stage/mod.rs](file:///home/giabaoqh/Projects/bvn-native/src/stage/mod.rs): `StageRegistry` nạp `generated/stages/manifest.json` (`20` sàn từ `map.xml`) và bundle hình học/platform (`desert`, `shuangji`).
+- [src/assist/mod.rs](file:///home/giabaoqh/Projects/bvn-native/src/assist/mod.rs): `AssistRegistry` nạp `generated/assists/manifest.json` và bundle chiến đấu (`kon`, `uryuu`).
+- [src/combat/mod.rs](file:///home/giabaoqh/Projects/bvn-native/src/combat/mod.rs): `WorldRect` fixed-point đối xứng, `resolve_projectile_hit_rect`, và `classify_skill_support` cho toàn bộ `50` biến thể hiện tại (`uryuu` báo `MissingAssets` cho đích `uryuu_ginreigojiaku` ở Phase 6A-5.2; `byakuya`, `ichigo`, `lee` đã đủ closure biến hình).
+- [src/simulation/mod.rs](file:///home/giabaoqh/Projects/bvn-native/src/simulation/mod.rs): `MatchSimState` (`MATCH_STATE_VERSION = 9`) mô phỏng 2 đấu sĩ `[0, 1]`, `variant_id_hash` bất biến thứ tự nạp trong `state_hash()`, `compute_match_asset_fingerprint_with_closures`, `StageSimConfig` (`FloorVO`, `doJumpDown`), `SkillEntityState` (`Projectile` + `Attacker` kèm `AttackerSpawnParams`, `check_rects_by_frame`), `AssistEntityState`, `CancelWindows` (`skill1`/`skill2`/`bisha_air` + `SetActionSlot`), counter `setHurtAction` (`actionState = 16`), catch/grab (`setCatch1`/`setCatch2` + `allowCatch`), tài nguyên `addHpPercent`/`loseHp`/`loseEnergy` + `FighterHpCmp` (`$fighter_ctrler.hp`), `MoveTargetState` (khôi phục quyền sở hữu `is_apply_g`), `HitVoOverride`, trình đánh giá biểu thức điều kiện AS3 giới hạn độ sâu `16`, `slow_down_ticks`/`slow_down_rate_fp`, `MoveToTarget`, `doWanKai` (`"万解"`/`"万解W"`/`"万解S"`, `17/19` cạnh), `*ckm` `FrameCollision::check_rects`, và `restore_checked()`.
+- [src/animation/mod.rs](file:///home/giabaoqh/Projects/bvn-native/src/animation/mod.rs): Animation player `30 FPS` kèm `pending_enter_frame0`, `FollowAnchorSample`, `TypedAnimationEvent::{MoveTarget, ClearMoveTarget, SetTargetApplyG, SetActionSlot, SetBishaAir, TargetInRange, SetHitVoField, SetHurtAction, SetCatch1, SetCatch2, AllowCatch, AddHpPercent, LoseHp, LoseEnergy, Conditional}`, `SpawnAttacker`, `EndWanKai`, `FireProjectile`, `DoWanKai`, v.v.
+- [src/audio/mod.rs](file:///home/giabaoqh/Projects/bvn-native/src/audio/mod.rs): Nạp `generated/audio/manifest.json` (version 2) & `generated/audio/ui/*.mp3`, chuyển BGM theo `AppState` không trùng lặp qua `switch_bgm_path`, deduplicate theo `(tick, fighter_id, seq, sound_key)`.
+- [src/input/mod.rs](file:///home/giabaoqh/Projects/bvn-native/src/input/mod.rs): Input 2P đọc từ `SettingsConfig` (`BufferedMatchInput` tách biệt hoàn toàn với `AppControlInput`, debug phím `F1..F11` không đụng độ phím chơi game).
+- [src/rendering/mod.rs](file:///home/giabaoqh/Projects/bvn-native/src/rendering/mod.rs): Render fighter, `replaces_parent` nested overlay, projectile/attacker, assist sprite, stage layers (`bg`, `map`, `floor`), camera bền vững `ensure_persistent_camera` + `despawn_match_entities` dọn sạch ECS khi về menu.
+- [src/debug/mod.rs](file:///home/giabaoqh/Projects/bvn-native/src/debug/mod.rs) & [src/main.rs](file:///home/giabaoqh/Projects/bvn-native/src/main.rs): Mặc định mở `MainMenu` chơi trực tiếp không cần terminal; giữ nguyên CLI `--p1`, `--p2`, `--stage`, `--p1-assist`, `--p2-assist`, `--training` và HUD debug tắt mặc định (`F1`/`F3` để bật).
+- **Chưa triển khai**: GGRS/P2P networking (Phase 5), Arcade/AI CPU, Gamepad hardware test, và phần còn lại của 30+ nhân vật/20 sàn đấu.
+- `tools/import_assets.py`:
+  - Đọc `main.swf` từ file ZIP nguồn (không sửa file gốc).
+  - Giải nén các tag `DefineBinaryData` (tag 87):
+    - Trích xuất archive ZIP nhúng bên trong (tài nguyên `assets/...`, `config/fighter.xml`, v.v.).
+    - Trích xuất các module SWF nhúng sang `imported/modules/<id>.swf`.
+  - Đọc `assets/config/fighter.xml` và sinh `imported/manifest.json` kèm `source_sha256`.
+- `tools/export_swf.py`:
+  - Wrapper tùy chọn gọi `java -jar ffdec.jar -export script,image,sprite,frame,sound ...` để xuất thô script/ảnh/âm thanh từ từng SWF.
+  - Chưa tạo ra sprite atlas hoặc animation clip hoàn chỉnh (chưa ánh xạ nested timeline, pivot, duration, frame label).
+
+### Phase 6B-2.1 & 6B-2.2a — Assist system (`24 / 37` native assists)
+- `tools/assist_abc.py`: bộ đọc AVM2 bytecode có giới hạn cho class `main_mc` của assist (HitVO, `Trait_Const` / slot defaults như `tsunate.ADD_HP = 7.5`, frame script, nhánh runtime). `tools/extract_assists.py` (`ASSIST_PIPELINE_VERSION = "6B-2.2a"`): catalog → phân tích → trích xuất `labels` & `check_rects_by_frame` → export → staging → validate → promote nguyên tử.
+- `src/assist/mod.rs`: `AssistRegistry` tự khám phá `24` bundle native; `17` `ASSIST_GAMEPLAY_METHODS` (gồm `addHp`, `defenseUp`, `gotoAndPlay`, `justHit`, `setDirectToTarget`, `setHitTarget`) + `5` `ASSIST_PRESENTATION_METHODS`; từ chối method lạ, hitbox không có HitVO, và target `gotoAndPlay`/`setHitTarget`/`justHit` không hợp lệ.
+- `src/simulation/mod.rs`: `AssistEntityState` (`hit_target_checker`, `hit_target_action`, `hit_records` per-activation hit memory), `FighterSimState::{buff_defense_bonus_pct, buff_defense_ticks_left, hp_frac_fp}`, `MATCH_STATE_VERSION = 14`.
+- `src/rendering/mod.rs`: chỉ nạp atlas của assist được chọn khi `MatchLoading`.
+- Chi tiết: [ASSIST_SYSTEM_ARCHITECTURE.md](ASSIST_SYSTEM_ARCHITECTURE.md), [ASSIST_BATCH_2A.md](ASSIST_BATCH_2A.md).
+
+## 2. Phân tích cấu trúc bản gốc (`bvn-3.5.zip`)
+
+Kiểm tra read-only trên bản `bvn-3.5.zip` (tại `/home/giabaoqh/Downloads/bvn-3.5.zip`; chưa đặt bản sao vào `original/bvn-3.5.zip` trong workspace):
+- Gồm 4 file: `icon.png`, `index.html`, `main.js`, `main.swf` (~99.37 MB).
+- `main.swf` là Flash SWF (`FWS` v19, 30.0 FPS, 3 frames):
+  - `DefineBinaryData` (tag 87): 13 mục (1 ZIP nhúng chứa assets/config, 12 SWF module nhúng).
+  - `DoABC` (tag 82): 4 khối bytecode ActionScript 3.
+  - `SymbolClass` (tag 76): 3 bảng ánh xạ symbol.
+
+## 3. Kiến trúc mục tiêu (Target Architecture)
+
+```text
++-------------------------------------------------------------------+
+|                        Bevy Application                           |
+|  (Windowing: Wayland/Niri & Windows, Input, Audio, UI, Rendering) |
++---------------------------------+---------------------------------+
+                                  |
+          +-----------------------+-----------------------+
+          v                                               v
++-------------------+                           +-------------------+
+|  Netcode / Input  |                           |  Asset Runtime    |
+|  - Local 1P/2P    |                           |  - Atlas / Sprite |
+|  - GGRS Rollback  |                           |  - Clip / Pivot   |
+|  - P2P Transport  |                           |  - Sound / SFX    |
++---------+---------+                           +---------+---------+
+          |                                               ^
+          v                                               |
++---------------------------------------------------------+---------+
+|                Deterministic Simulation Core (`core`)             |
+|  - Fixed-timestep (30 Hz / 60 Hz theo chuẩn đối chiếu AS3)        |
+|  - Fixed-point / Integer math (i32/u32), zero float in gameplay   |
+|  - Fighter state machine, Hitbox/Hurtbox, Projectiles, Camera     |
+|  - Full state Clone / Hash cho Rollback & Replay Verification     |
++-------------------------------------------------------------------+
+```
+
+### Nguyên tắc tách lớp
+1. **Simulation Core (Pure Rust)**: Không phụ thuộc Bevy ECS hay OS/GPU. Có thể chạy headless để test replay, fuzzing, và rollback verification.
+2. **Asset Pipeline & Root Resolution (`tools/` + `src/asset_root.rs`)**: Chuyển đổi tài nguyên SWF/XML hợp lệ của người dùng thành định dạng native (`generated/`, `imported/`). `AssetRootResolver` đồng bộ cùng một asset root hợp lệ cho cả `std::fs` và `AssetPlugin.file_path` khi chạy qua `cargo run`, executable trực tiếp, hoặc CWD khác.
+3. **Platform & Windowing (Bevy + winit/wgpu)**:
+   - Linux: Hỗ trợ native Wayland (phù hợp Niri tiling compositor, xử lý resize/scale factor/HiDPI sạch sẽ) và fallback X11 khi cần.
+   - Windows: Hỗ trợ DirectX 12 / Vulkan qua `wgpu`.
+4. **Networking & Rollback (Phase 5A -> Phase 5B-3)**:
+   - Tích hợp trực tiếp `ggrs = "=0.13.0"` (`src/netcode/`) trên nền deterministic core (`RollbackSnapshot` in-memory `Clone`, `NetInput` 2-byte bitmask, FNV-1a/SplitMix64 128-bit checksum).
+   - Phase 5B-1/5B-1.1 cung cấp `LanUdpSocket` IPv4 non-blocking, handshake tương thích và `LanP2pDriver`.
+   - Phase 5B-2 tích hợp trực tiếp `LanP2pDriver` vào Bevy `AppState` (`LanConnecting -> MatchLoading -> InMatch -> MatchResult / LanDisconnected`) qua `--lan-host --gui` / `--lan-join --gui`.
+   - Phase 5B-3 bổ sung hệ thống giao diện Multiplayer LAN hoàn chỉnh (`MultiplayerMenu`, `HostRoom`, `JoinRoom`, `DiscoverRooms`, `RoomLobby`, `NetworkSettings`), giao thức UDP Room Lobby (`PKT_KIND_LOBBY`), khám phá phòng UDP Broadcast (`PKT_KIND_DISCOVERY`), đồng bộ chọn tướng/Random/Stage/Ready, đồng thuận Rematch/Return-to-Room và cấu hình mạng persistent (`NetworkSettingsConfig`). Internet P2P/STUN vẫn để ở trạng thái vô hiệu hóa có chủ đích cho giai đoạn kế tiếp.
+   - Phase 5B-4 củng cố độ tin cậy LAN Lobby & transport (`RemoteSeqWindow`, bounded `MAX_BUFFERED_GGRS`, 2-step `StartMatchAck`, `poll_lan_loading_keepalive`), bổ sung phát hiện đa card mạng (`src/netcode/net_diag.rs`) + màn hình `ConnectionDiagnostics` + xuất JSON/TXT cục bộ, lớp trừu tượng vận chuyển chuẩn bị Phase 5C (`src/netcode/transport_abstraction.rs`), kịch bản suy giảm mạng + soak + protocol fuzzing (`tests/phase5b_network_conditions.rs`), deterministic replay fixture 3600 frames (`src/netcode/replay_fixture.rs`), workflow/script build Windows (`tools/build_windows.ps1`, `.github/workflows/build_cross_platform.yml`), và đóng gói portable Linux (`tools/package_linux_bundle.py`).
+   - Phase 5C-1 bổ sung nền tảng Internet P2P trực tiếp được bảo vệ mật mã (`src/netcode/internet_peer.rs`, `src/netcode/internet_transport.rs`, `src/netcode/internet_cli.rs`): xác thực `Noise_XX_25519_ChaChaPoly_BLAKE2s` (`snow 0.10.3`) với out-of-band pinning qua `PeerConnectionDescriptor` (`BVN5C1:`), ChaCha20-Poly1305 AEAD kèm `ReplayNonceWindow`, tái sử dụng `LanLobbyRuntime` (qua `LobbyControlTransport`) và `LanP2pDriver` (`build_p2p_session_with_socket` / `BoxedGameplaySocket`).
+   - Phase 5C-2 hoàn thiện STUN & ICE NAT traversal không chi phí máy chủ ([src/netcode/stun_client.rs](../src/netcode/stun_client.rs), [src/netcode/ice_session.rs](../src/netcode/ice_session.rs)) bằng `stun-types = "2.0.5"` (RFC 8489) và `is = "0.12.1"` (Sans-IO RFC 8445), descriptor `BVN5C2:`, giữ nguyên single-socket từ STUN gathering đến ICE hole punching và bàn giao vào `SecurePeerTransport` + `LanLobbyRuntime` + GGRS, kèm `InternetIceDiagnostics`.
+   - Phase 5C-3 hoàn thiện Manual Signaling & Experimental Internet P2P UI ([src/netcode/manual_signaling.rs](../src/netcode/manual_signaling.rs), [src/ui/internet.rs](../src/ui/internet.rs)): mã kết nối bạn bè `BVN-INVITE1:` / `BVN-REPLY1:`, máy trạng thái non-blocking 12 trạng thái bảo toàn cùng socket/key/ICE credentials, màn hình `InternetP2pMenu` / `CreateInternetRoom` / `JoinInternetRoom`, STUN opt-in trong `NetworkSettings`, tái sử dụng `RoomLobby` trên nền `BVNS` AEAD, và CLI `--internet-invite-host` / `--internet-invite-join` / `--internet-invite-test`.
+   - Phase 5C-4 bổ sung Free Connection Fallback, Virtual LAN compatibility, Optional Relay Prep, Connection Recovery và Secure Internet Rematch ([src/netcode/connection_fallback.rs](../src/netcode/connection_fallback.rs), `AppState::InternetFallback`, `ReclaimableGameplaySocket` / `ReclaimedInternetTransport`, `ConnectionRecoveryTracker`, và CLI `--internet-fallback-host` / `--internet-fallback-join` / `--internet-fallback-test`).
+    - Phase 5C-5 hoàn thiện BVN UI/UX Design System & Preview Release (`0.1.0-phase5c5`): [src/ui/theme.rs](../src/ui/theme.rs), [src/ui/components.rs](../src/ui/components.rs), [src/ui/navigation.rs](../src/ui/navigation.rs) (chuẩn `800×600`, `update_responsive_ui_scale`, `UiTextFocus`, `hover_newly_entered`, `NetworkQualityTier`), sửa tải UI assets portable qua `AssetRoot` trong `UiAssetsResource::load_from_catalog_at`, bổ sung `Fullscreen` + 7 preset độ phân giải (`800x600`..`2560x1440`), STUN NAT keepalive & phát hiện `NatMappingExpired` ([src/netcode/stun_client.rs](../src/netcode/stun_client.rs), [src/netcode/ice_session.rs](../src/netcode/ice_session.rs), [src/netcode/manual_signaling.rs](../src/netcode/manual_signaling.rs)), và công cụ đo hiệu năng `--perf-profile`.
+    - **Phase 6A-1 (Full Character Roster Audit & Parity Foundation)**: Bổ sung lớp kiểm toán SWF/XML tất định không sửa runtime rollback (`MATCH_STATE_VERSION = 3` giữ nguyên ở 6A-1): [tools/swf_abc.py](../tools/swf_abc.py), [tools/audit_character_roster.py](../tools/audit_character_roster.py), [tools/audit_character_mechanics.py](../tools/audit_character_mechanics.py) và [tools/audit_animation_coverage.py](../tools/audit_animation_coverage.py) sinh `generated/catalog/*.json`.
+    - **Phase 6A-2 (Data-Driven Character Conversion Pipeline & Core Combat Mechanics — Hoàn thành)**: Chuyển `tools/extract_animations.py` / `tools/build_atlas.py` / `tools/build_pipeline.py` sang đọc trực tiếp từ `character_catalog.json` (`PIPELINE_VERSION = "6A-2.1"`, atomic `.staging`, `--character`/`--tier`/`--dry-run`, SHA-256 thuần byte), gỡ bỏ giới hạn `5` nhân vật trong `MenuSelectionSession::build_character_slots` & test; nâng cấp `MatchSimState` (`MATCH_STATE_VERSION = 4`, giữ nguyên fixture v3 và bổ sung `bvn_3600f_replay_fixture_v4.json`) với `CancelWindows::{skill1, skill2}`, `slowDown`, `endAct` clear steel body, `JustHitToPlay` & `MoveOnce`; port thành công nhân vật pilot Tier 1 **`ikkaku`** (`tests/phase6a2_ikkaku.rs`, `tools/generate_character_test_cases.py`, `tools/verify_character_parity.py`) cùng dry-run Tier 2.
+    - **Phase 6A-3 (Tier 2 Character Batch Conversion & Transformation Expansion — Hoàn thành)**: Export & convert trọn vẹn **5** biến thể Tier 2 (`naruto_fourTail` hoàn tất chuỗi `naruto -> naruto_oneTail -> naruto_fourTail`, `chad`, `deidara_old`, `killerbee`, `orochimaru`), nâng tổng roster native lên **`11`** biến thể; khắc phục `extract_animations.py` obfuscated `_temp_N` / stack pairs & `Bullet.as` visual-bounds fallback, tách biệt phân cấp chọn tướng `select.xml` (`RosterSelectRole`: `RootGrid`/`DualListed`/`SubmenuOnly`/`LegacyOldVariant`) khỏi đồ thị `doWanKai`, vá `variant_id_hash` bất biến thứ tự nạp trong `state_hash()`, `doAction` reset vận tốc trên `setHitTarget`, `pending_enter_frame0` ở `start_frame` và `MoveToTarget` wall-flip (`MATCH_STATE_VERSION = 5`, giữ nguyên `v3` & `v4`, khóa mới `bvn_3600f_replay_fixture_v5.json`).
+    - **Phase 6A-4.1 (Advanced Combat Mechanics Foundation & Tier 3 Pilot Batch — Hoàn thành)**: Sinh đồ thị phụ thuộc 35 form Tier-3 (`tools/generate_tier3_plan.py`), triển khai tất định `setBishaAIR`, `justHit`, `getTargetState`, `targetInRange` & `HitVoOverride` (`27` Supported / `3` Partial / `15` Unsupported), nâng cấp [tools/extract_animations.py](../tools/extract_animations.py) (`PIPELINE_VERSION = "6A-4.1"`) phân tích AST điều kiện AS3 có giới hạn độ sâu `16`, vá `pending_enter_frame0` & `naruto_hermit`/`naruto_kurama` trong `select.xml`, nâng cấp `MATCH_STATE_VERSION = 6` (`bvn_3600f_replay_fixture_v6.json` trong khi giữ nguyên `v3`/`v4`/`v5`), và export/convert **5** pilot Tier-3 (`deidara`, `grimmjow`, `naruto_hermit`, `naruto_kurama`, `renji`) nâng tổng roster lên **`16`** biến thể kèm bundle `0.1.0-phase6a4.1`.
+    - **Phase 6A-4.2 & 6A-4.3 (Full Tier-3 Completion — `43` Native Variants)**: Triển khai `MoveTargetParamVO`/`moveTarget`, `SetActionSlot`, `DoWanKai` `initMc->idle`, `*ckm` `FrameCollision::check_rects`, attacker-level `setHitTarget` + `AttackerDef::check_rects_by_frame`, `getTargetSP().actionState`, và closure fingerprinting (`ensure_loaded_closure`), convert thêm `27` biến thể hoàn tất **`35/35` Tier-3** (`43` native variants, `13/19` cạnh `doWanKai`, `MATCH_STATE_VERSION = 8`, `PIPELINE_VERSION = "6A-4.3"`, `v7` & `v8` fixtures).
+    - **Phase 6A-5.1 (Tier 4 Special Combat Foundation & Batch 1 — Hoàn thành)**: Triển khai `setHurtAction` counter (`actionState = 16`), `setCatch1`/`setCatch2` + `allowCatch` (`hitType = 11`, `isBreakDef = true`), `addHpPercent`/`loseHp`/`loseEnergy` + `ConditionExpr::FighterHpCmp`, `SetTargetApplyG`, sửa triệt để ownership `MoveTarget` `is_apply_g` khi hurt/KO/endAct, hỗ trợ `"万解W"`/`"万解S"`, thêm `estimate_snapshot_heap_bytes` (`src/netcode/session.rs`), và tối ưu decode/trim song song trong `build_atlas.py`; nâng tổng roster lên **`50`** biến thể (`aizen`, `byakuya_bankai`, `ichigo_vizored_half`, `itachi_old`, `kenpachi`, `lee`, `orihime`), đạt `33` Supported / `2` Partial / `11` Unsupported (`46` APIs), `17/19` cạnh `doWanKai`, `MATCH_STATE_VERSION = 9`, `PIPELINE_VERSION = "6A-5.1"`, fixture `bvn_3600f_replay_fixture_v9.json`, và bundle `0.1.0-phase6a5.1`.
